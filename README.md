@@ -566,6 +566,89 @@ Brand.objects.values_list('name', flat=True)  # nombres exactos de una tabla
 objeto.refresh_from_db()                       # recargar un objeto desde la BD
 ```
 
+### Ejemplos prácticos con salida real (input / output)
+
+Sentencias ejecutadas en el shell de Django con su resultado, útiles como referencia de lo que devuelve cada tipo de consulta.
+
+**F() — operar con el valor de una columna en la base de datos**
+```python
+>>> Product.objects.update(stock=F('stock') + 15)
+4                          # nº de filas modificadas
+
+>>> Product.objects.update(unit_price=F('unit_price') * 0.90)
+4                          # baja el precio 10% a todos, en la BD
+```
+`F()` deja la variable en memoria desactualizada. Hay que recargarla:
+```python
+>>> galaxy.stock
+1010                       # valor VIEJO (en memoria)
+>>> galaxy.refresh_from_db()
+>>> galaxy.stock           # ahora sí, el valor actualizado desde la BD
+```
+
+**Q() — consultas con OR (operador `|`)**
+```python
+>>> Product.objects.filter(Q(brand__name='Samsung') | Q(unit_price__gt=1200))
+<QuerySet [<Product: Galaxy S24 (Samsung)>]>
+
+>>> Product.objects.filter(Q(stock__lt=20) | Q(stock__gt=300))
+<QuerySet [<Product: Galaxy S24 (Samsung)>, <Product: Mouse G502 (Logitech)>]>
+```
+
+**aggregate() — un número resumen de todo (devuelve diccionario)**
+```python
+>>> Product.objects.aggregate(prom=Avg('unit_price'))
+{'prom': Decimal('503.189799750000')}
+
+>>> Product.objects.aggregate(max=Max('unit_price'), min=Min('unit_price'))
+{'max': Decimal('980.09...'), 'min': Decimal('52.56...')}
+
+>>> Product.objects.aggregate(total=Sum('stock'))
+{'total': 1204}            # unidades totales en toda la bodega
+
+>>> Invoice.objects.filter(customer__dni='0912345678').aggregate(total=Sum('total'))
+{'total': Decimal('4825.29000000000')}   # total facturado a ese cliente
+```
+
+**annotate() — un número por cada grupo (devuelve QuerySet)**
+```python
+>>> Brand.objects.annotate(n=Count('products')).values('name', 'n')
+<QuerySet [{'name': 'Samsung', 'n': 1}, {'name': 'Inca Cola', 'n': 0},
+           {'name': 'HP', 'n': 1}, {'name': 'Logitech', 'n': 1}]>
+# incluye marcas con 0 productos porque internamente usa LEFT OUTER JOIN
+
+>>> Product.objects.annotate(ns=Count('suppliers')).values('name', 'ns')
+<QuerySet [{'name': 'Galaxy S24', 'ns': 2}, {'name': 'ASUS TUF A16', 'ns': 0}]>
+```
+
+### Dudas frecuentes resueltas
+
+Aclaraciones conceptuales surgidas durante la práctica.
+
+**`.create()` vs instanciar + `.save()`**
+`Modelo.objects.create(...)` instancia y guarda en un solo paso. `Modelo(...)` solo crea el objeto en memoria (aún sin `id`, sin fila en la BD); recién `.save()` lo inserta. De hecho, `.create()` es internamente `instanciar + save()`.
+
+**`.save()` decide entre INSERT y UPDATE**
+El mismo `.save()` hace un `INSERT` si el objeto es nuevo (no tiene `id`) o un `UPDATE` si ya existe. Por eso sirve tanto para crear como para actualizar.
+
+**Q() va en `filter`, F() va en `update`**
+`Q()` arma condiciones de búsqueda (OR) → vive dentro de `filter()`/`exclude()`. `F()` opera con el valor de una columna → vive sobre todo en `update()`. Regla mnemónica: *Q pregunta (filtra), F transforma (actualiza)*.
+
+**Borrar no elimina la variable de Python (y `.save()` puede "resucitar" el registro)**
+Tras `objeto.delete()`, la fila desaparece de la BD, pero la variable sigue viva en memoria. Si luego se hace `objeto.save()`, Django no encuentra la fila y ejecuta un `INSERT`, recreando el registro. Borrar en la BD ≠ borrar la variable.
+
+**`Count` vs `Sum`**
+`Count` cuenta cuántas filas hay ("¿cuántos productos?"). `Sum` suma los valores de una columna ("¿cuánto stock en total?"). Son operaciones distintas aunque ambas se usen con `aggregate`/`annotate`.
+
+**Reutilizar la misma variable en updates**
+Reasignar la misma variable (`p = ...; p.save(); p = ...; p.save()`) es válido: cada `.save()` ya viajó a la BD antes de reasignar. Solo hay que tener claro a qué objeto apunta la variable en cada momento.
+
+**Variables de sesión vs objetos en la BD**
+`who` / `whos` listan las variables vivas de la sesión de IPython. Los objetos guardados se consultan con `Modelo.objects.all()` o `Modelo.objects.values_list('name', flat=True)`. Las variables se pierden al cerrar el shell; los objetos permanecen en la BD.
+
+**El mensaje de error como guía**
+`FieldError: Cannot resolve keyword 'nombre'` aparece al usar un nombre de campo inexistente (ej. `'nombre'` en vez de `'name'`). Django lista los campos válidos en `Choices are: ...`, así que el propio error indica cómo corregirlo.
+
 ---
 ### Posibles mejoras futuras
 
