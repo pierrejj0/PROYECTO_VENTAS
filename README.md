@@ -568,13 +568,10 @@ objeto.refresh_from_db()                       # recargar un objeto desde la BD
 
 ### Ejemplos prácticos con salida real (input / output)
 
-Sentencias ejecutadas en el shell de Django con su resultado, útiles como referencia de lo que devuelve cada tipo de consulta.
-
 **F() — operar con el valor de una columna en la base de datos**
 ```python
 >>> Product.objects.update(stock=F('stock') + 15)
 4                          # nº de filas modificadas
-
 >>> Product.objects.update(unit_price=F('unit_price') * 0.90)
 4                          # baja el precio 10% a todos, en la BD
 ```
@@ -590,24 +587,18 @@ Sentencias ejecutadas en el shell de Django con su resultado, útiles como refer
 ```python
 >>> Product.objects.filter(Q(brand__name='Samsung') | Q(unit_price__gt=1200))
 <QuerySet [<Product: Galaxy S24 (Samsung)>]>
-
->>> Product.objects.filter(Q(stock__lt=20) | Q(stock__gt=300))
-<QuerySet [<Product: Galaxy S24 (Samsung)>, <Product: Mouse G502 (Logitech)>]>
 ```
 
 **aggregate() — un número resumen de todo (devuelve diccionario)**
 ```python
 >>> Product.objects.aggregate(prom=Avg('unit_price'))
 {'prom': Decimal('503.189799750000')}
-
 >>> Product.objects.aggregate(max=Max('unit_price'), min=Min('unit_price'))
 {'max': Decimal('980.09...'), 'min': Decimal('52.56...')}
-
 >>> Product.objects.aggregate(total=Sum('stock'))
-{'total': 1204}            # unidades totales en toda la bodega
-
+{'total': 1204}
 >>> Invoice.objects.filter(customer__dni='0912345678').aggregate(total=Sum('total'))
-{'total': Decimal('4825.29000000000')}   # total facturado a ese cliente
+{'total': Decimal('4825.29000000000')}
 ```
 
 **annotate() — un número por cada grupo (devuelve QuerySet)**
@@ -616,38 +607,148 @@ Sentencias ejecutadas en el shell de Django con su resultado, útiles como refer
 <QuerySet [{'name': 'Samsung', 'n': 1}, {'name': 'Inca Cola', 'n': 0},
            {'name': 'HP', 'n': 1}, {'name': 'Logitech', 'n': 1}]>
 # incluye marcas con 0 productos porque internamente usa LEFT OUTER JOIN
-
->>> Product.objects.annotate(ns=Count('suppliers')).values('name', 'ns')
-<QuerySet [{'name': 'Galaxy S24', 'ns': 2}, {'name': 'ASUS TUF A16', 'ns': 0}]>
 ```
+
+### Ejercicios avanzados resueltos
+
+**1. Productos que NO sean de marca "Apple" (usando `~Q`)**
+```python
+Product.objects.filter(~Q(brand__name='Apple'))   # ~ niega la condición
+```
+
+**2. Por cada proveedor, el precio promedio de sus productos**
+```python
+>>> Supplier.objects.annotate(promedio=Avg('products__unit_price')).values('name', 'promedio')
+<QuerySet [{'name': 'TechnoThing', 'promedio': Decimal('980.09...')},
+           {'name': 'Imperio', 'promedio': Decimal('980.09...')}]>
+```
+
+**3. Marcas cuyo stock total sea mayor a 80**
+```python
+>>> Brand.objects.annotate(total=Sum('products__stock')).filter(total__gt=80).values('name', 'total')
+<QuerySet [{'name': 'Samsung', 'total': 1025}, {'name': 'RedDragon', 'total': 125}]>
+# filtrar sobre el campo calculado 'total' genera un HAVING en SQL
+```
+
+**4. El producto más caro, objeto completo (con `order_by`, no `aggregate`)**
+```python
+Product.objects.order_by('-unit_price').first()
+```
+
+**5. Borrar las marcas que no tengan descripción**
+```python
+Brand.objects.filter(description__isnull=True).delete()
+# NULL ≠ ''. Para ambos: filter(Q(description__isnull=True) | Q(description=''))
+```
+
+**6. Productos que cuesten menos de 100 O tengan stock mayor a 50**
+```python
+Product.objects.filter(Q(unit_price__lt=100) | Q(stock__gt=50))
+```
+
+**7. Por cada marca, cuántos productos tiene**
+```python
+Brand.objects.annotate(n=Count('products')).values('name', 'n')
+```
+
+**8. Marcas que tengan más de 2 productos**
+```python
+Brand.objects.annotate(cantidad=Count('products')).filter(cantidad__gt=2).values('name', 'cantidad')
+# Count('products') cuenta productos; NO confundir con Sum('products__stock')
+```
+
+**9. El proveedor con más compras**
+```python
+Supplier.objects.annotate(num=Count('purchases')).order_by('-num').first()
+# 'purchases' depende del related_name de la FK en el modelo Purchase
+```
+
+**10. Subir el precio de todos los productos un 10%**
+```python
+Product.objects.update(unit_price=F('unit_price') * 1.10)
+```
+
+### Cálculo de porcentajes
+
+| Se pide… | Multiplicar por | Razón |
+|----------|-----------------|-------|
+| El 10% de un valor (solo la parte) | `0.10` | es el pedazo |
+| Subir un 10% (nuevo total) | `1.10` | 100% + 10% |
+| Bajar un 10% (nuevo total) | `0.90` | 100% − 10% |
+| Subir un 25% | `1.25` | 100% + 25% |
+| Bajar un 30% | `0.70` | 100% − 30% |
+
+Regla general: **subir X%** → `1 + (X/100)`; **bajar X%** → `1 − (X/100)`. Ej: 200 × 1.10 = 220.
+
+### Optimización: select_related vs prefetch_related
+
+Ambos resuelven el problema **N+1** (una consulta extra por cada objeto relacionado). Se diferencian por el tipo de relación:
+
+| | `select_related` | `prefetch_related` |
+|---|------------------|--------------------|
+| Relaciones | **FK** y **OneToOne** (lado "uno") | **M2M** y **FK inversa** (lado "muchos") |
+| Cómo | Un **JOIN** (una sola consulta) | Consultas **separadas** unidas en Python |
+
+```python
+# select_related → FK / OneToOne (lado "uno")
+Product.objects.select_related('brand')            # producto → su marca (FK)
+Product.objects.select_related('brand', 'group')   # varias FK a la vez
+Customer.objects.select_related('profile')         # cliente → su perfil (OneToOne)
+
+# prefetch_related → M2M / FK inversa (lado "muchos")
+Product.objects.prefetch_related('suppliers')      # producto → sus proveedores (M2M)
+Brand.objects.prefetch_related('products')         # marca → sus productos (FK inversa)
+Supplier.objects.prefetch_related('products')      # proveedor → sus productos (M2M)
+```
+
+Mnemónica: **select** = un JOIN (uno solo) → FK/OneToOne · **prefetch** = pre-buscar aparte (muchos) → M2M/inversa.
+
+### El orden de values() y annotate() importa
+
+Según dónde se ponga `values()`, cambia el resultado:
+
+| Posición | Qué hace |
+|----------|----------|
+| `values()` **antes** de `annotate()` | Define el **GROUP BY** (agrupa por ese campo) |
+| `values()` **después** de `annotate()` | Solo elige **qué columnas mostrar** (cosmético) |
+
+```python
+# values ANTES → agrupa POR ese campo (define el GROUP BY)
+Product.objects.values('brand__name').annotate(total=Count('id'))
+# [{'brand__name': 'Samsung', 'total': 1}, {'brand__name': 'HP', 'total': 1}, ...]
+# "cuántos productos hay por cada marca", partiendo desde Product
+
+Product.objects.values('group__name').annotate(total=Count('id'))
+# "cuántos productos hay por cada grupo"
+
+# values DESPUÉS → solo elige columnas a mostrar
+Brand.objects.annotate(n=Count('products')).values('name', 'n')
+# aquí el values del final solo maquilla qué campos se ven
+```
+
+Regla: si se pide "cuántos X **por cada** Y" empezando desde X, el patrón es `X.objects.values('Y').annotate(...)`.
 
 ### Dudas frecuentes resueltas
 
-Aclaraciones conceptuales surgidas durante la práctica.
+**`.create()` vs instanciar + `.save()`** — `create()` instancia y guarda en un paso; `Modelo(...)` solo crea en memoria hasta el `.save()`.
 
-**`.create()` vs instanciar + `.save()`**
-`Modelo.objects.create(...)` instancia y guarda en un solo paso. `Modelo(...)` solo crea el objeto en memoria (aún sin `id`, sin fila en la BD); recién `.save()` lo inserta. De hecho, `.create()` es internamente `instanciar + save()`.
+**`.save()` decide INSERT o UPDATE** — `INSERT` si el objeto es nuevo (sin `id`), `UPDATE` si ya existe.
 
-**`.save()` decide entre INSERT y UPDATE**
-El mismo `.save()` hace un `INSERT` si el objeto es nuevo (no tiene `id`) o un `UPDATE` si ya existe. Por eso sirve tanto para crear como para actualizar.
+**Q() va en `filter`, F() va en `update`** — *Q pregunta (filtra), F transforma (actualiza)*.
 
-**Q() va en `filter`, F() va en `update`**
-`Q()` arma condiciones de búsqueda (OR) → vive dentro de `filter()`/`exclude()`. `F()` opera con el valor de una columna → vive sobre todo en `update()`. Regla mnemónica: *Q pregunta (filtra), F transforma (actualiza)*.
+**annotate crea un campo temporal** — `annotate(total=...)` inventa el campo `total`, usable en `filter`/`order_by` después. El annotate va ANTES. Filtrar sobre él genera un `HAVING`.
 
-**Borrar no elimina la variable de Python (y `.save()` puede "resucitar" el registro)**
-Tras `objeto.delete()`, la fila desaparece de la BD, pero la variable sigue viva en memoria. Si luego se hace `objeto.save()`, Django no encuentra la fila y ejecuta un `INSERT`, recreando el registro. Borrar en la BD ≠ borrar la variable.
+**`Count` vs `Sum`** — `Count` cuenta filas ("cuántos"); `Sum` suma valores de una columna ("cuánto en total"). `Sum` de un grupo vacío devuelve `None`, no `0`.
 
-**`Count` vs `Sum`**
-`Count` cuenta cuántas filas hay ("¿cuántos productos?"). `Sum` suma los valores de una columna ("¿cuánto stock en total?"). Son operaciones distintas aunque ambas se usen con `aggregate`/`annotate`.
+**Objeto completo vs valor** — máximo como número → `aggregate(Max(...))`; objeto completo más caro → `order_by('-campo').first()`.
 
-**Reutilizar la misma variable en updates**
-Reasignar la misma variable (`p = ...; p.save(); p = ...; p.save()`) es válido: cada `.save()` ya viajó a la BD antes de reasignar. Solo hay que tener claro a qué objeto apunta la variable en cada momento.
+**Filtrar nulos** — `filter(campo__isnull=True)` (NULL) / `=False` (con valor). NULL ≠ `''`.
 
-**Variables de sesión vs objetos en la BD**
-`who` / `whos` listan las variables vivas de la sesión de IPython. Los objetos guardados se consultan con `Modelo.objects.all()` o `Modelo.objects.values_list('name', flat=True)`. Las variables se pierden al cerrar el shell; los objetos permanecen en la BD.
+**Borrar no elimina la variable** — tras `delete()`, la variable sigue en memoria; un `.save()` posterior recrea la fila con un `INSERT`.
 
-**El mensaje de error como guía**
-`FieldError: Cannot resolve keyword 'nombre'` aparece al usar un nombre de campo inexistente (ej. `'nombre'` en vez de `'name'`). Django lista los campos válidos en `Choices are: ...`, así que el propio error indica cómo corregirlo.
+**Antes de un DELETE masivo** — correr el `filter` sin `.delete()` y un `.count()` para ver qué caería. Según el `on_delete`, puede lanzar `ProtectedError`.
+
+**El error como guía** — `FieldError: Cannot resolve keyword 'nombre'` lista los campos válidos en `Choices are: ...`.
 
 ---
 ### Posibles mejoras futuras
