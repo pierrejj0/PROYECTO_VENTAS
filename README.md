@@ -3,10 +3,8 @@
 Aplicación web desarrollada en **Django** para la gestión integral de un sistema de ventas y facturación. Permite administrar marcas, grupos de productos, proveedores, productos, clientes e invoices, con cálculo automático de impuestos (IVA al 15%), búsqueda avanzada, exportación a PDF/Excel, gestión de imágenes de productos y selección dinámica de columnas visibles en los listados.
 
 > **Proyecto académico** — Ingeniería de Software, Universidad Estatal de Milagro (UNEMI)
->
-> **Participantes:** Isaac Silva, Marcos Robinson  
 > **Universidad:** UNEMI  
-> **Fecha:** 22 de junio de 2026
+
 
 ---
 
@@ -750,20 +748,5 @@ Regla: si se pide "cuántos X **por cada** Y" empezando desde X, el patrón es `
 
 **El error como guía** — `FieldError: Cannot resolve keyword 'nombre'` lista los campos válidos en `Choices are: ...`.
 
----
-### Posibles mejoras futuras
 
-- Agregar reportes (resumen de ventas por período, top 10 productos, etc.).
-- Integrar pasarela de pago para facturas en línea.
-- Implementar notificaciones por email al crear/actualizar facturas.
-- Agregar control de inventario (movimientos de stock, ajustes).
-- Historial de auditoría completo (quién creó/editó/borró y cuándo).
-- Generar códigos de barras/QR en PDF de facturas.
-- API REST para integración con terceros.
-- Panel de control (dashboard) con gráficos de ventas.
 
----
-
-## 👨‍💻 Autores
-
-Proyecto desarrollado por **Isaac Silva** y **Marcos Robinson** — Ingeniería de Software, UNEMI (2026).
